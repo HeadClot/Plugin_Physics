@@ -6,6 +6,7 @@
 //! and [`factories`] are the property panel's "Add component" entries.
 
 mod character_controller;
+pub(crate) use character_controller::reframed as character_reframed;
 mod collider;
 mod collider_geometry;
 #[cfg(feature = "gpu")]
@@ -14,6 +15,7 @@ mod force_field;
 mod joint;
 pub mod legacy;
 mod rigid_body;
+pub(crate) use rigid_body::reframed as body_reframed;
 mod skeletal_rig;
 
 #[cfg(test)]

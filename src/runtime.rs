@@ -79,6 +79,7 @@ use crate::math::euler_degrees_from_quat;
 use crate::physics_events::{self, EventIds};
 use crate::pushes::Pushed;
 use crate::queries::Snapshot;
+use crate::reframe::Reframe;
 use crate::settings::SimConfig;
 use crate::sim::Sim;
 use crate::solids::{ColliderSolids, SolidsHere};
@@ -122,6 +123,8 @@ struct Inbox {
     drivers: Option<Vec<Arc<dyn BodyDriver>>>,
     dt: f32,
     shutdown: bool,
+    /// The frame changed since the last submission.
+    reframe: Option<Reframe>,
 }
 
 #[derive(Default)]
@@ -307,7 +310,7 @@ fn simulation_thread(shared: Arc<Shared>, ctx: &TaskContext, mut config: (SimCon
     ctx.set_phase("Simulating");
     loop {
         ctx.set_idle(true);
-        let (parts, pushes, around, drivers, changed, dt, handled) = {
+        let (parts, pushes, around, drivers, changed, dt, reframe, handled) = {
             let mut inbox = lock(&shared.inbox);
             while inbox.parts.is_empty()
                 && inbox.pushes.is_empty()
@@ -332,6 +335,7 @@ fn simulation_thread(shared: Arc<Shared>, ctx: &TaskContext, mut config: (SimCon
                 inbox.drivers.take(),
                 inbox.config.take(),
                 std::mem::take(&mut inbox.dt),
+                inbox.reframe.take(),
                 handled,
             )
         };
@@ -361,6 +365,9 @@ fn simulation_thread(shared: Arc<Shared>, ctx: &TaskContext, mut config: (SimCon
                 sim.loose.show(around.loose);
                 sim.pull(around.gravity);
                 Floating::show(&mut sim, around.waters);
+            }
+            if let Some(change) = &reframe {
+                sim.reframe(change);
             }
             if let Some(drivers) = drivers {
                 sim.drivers = drivers;
@@ -895,6 +902,77 @@ fn read_parts(
     }
     streams.self_component_writes.clear();
     parts
+}
+
+// ---------------------------------------------------------------------------
+// A change of the frame
+// ---------------------------------------------------------------------------
+
+/// Tell the simulation that the world is measured in another frame from now
+/// on ([`Reframe`]). Once at most between two ticks, after the caller put every object
+/// where it is in the new frame ([`Reframe::place`]), turned with it. The speeds
+/// of rigid bodies and how characters stand are changed here.
+///
+/// It waits for the run on its way, which is of the old frame: a frame's worth
+/// of steps at most, for something that happens now and then.
+pub fn reframe(world: &mut World, state: &mut ComponentRuntimeState, change: Reframe) {
+    use crate::components::{BodyType, CharacterControllerComponent, RigidBodyComponent};
+    use pulsar_world_registry::pulsar_scene_model::motion::Stance;
+
+    wait_idle(state);
+    let bodies: Vec<_> = world
+        .query::<(&RigidBodyComponent, &ComponentOwner)>()
+        .filter(|(_, (body, _))| body.enabled && body.body_type == BodyType::Dynamic)
+        .map(|(instance, (_, owner))| (instance, owner.entity()))
+        .collect();
+    let characters: Vec<_> = world
+        .query::<(&CharacterControllerComponent, &ComponentOwner)>()
+        .map(|(_, (_, owner))| owner.entity())
+        .collect();
+    let mut wrote = Vec::new();
+    for &(instance, owner) in &bodies {
+        let Some(at) = world.get::<Transform>(owner).map(|t| t.load().position) else {
+            continue;
+        };
+        let Some(mut body) = world.get_mut::<RigidBodyComponent>(instance) else {
+            continue;
+        };
+        let velocity = glam::Vec3::from_array(body.linear_velocity).as_dvec3();
+        let spin = glam::Vec3::from_array(body.angular_velocity).as_dvec3();
+        let velocity = change.velocity_of(change.back(at.into()), velocity);
+        body.linear_velocity = velocity.as_vec3().to_array();
+        body.angular_velocity = change.spin_of(spin).as_vec3().to_array();
+        wrote.push(("rigid_body", instance));
+    }
+    for &owner in &characters {
+        if world.is_alive(owner) {
+            let stance = change.rotation.as_quat() * Stance::of(world, owner);
+            world.insert(owner, Stance(stance.normalize()));
+        }
+    }
+    let Some(session) = state.scope_mut().resource_mut::<PhysicsSession>() else {
+        return;
+    };
+    // What it has not read yet it reads where that is now.
+    if !session.streams.opened {
+        return;
+    }
+    // Where things were in the old frame.
+    lock(&session.shared.outbox).batches.clear();
+    let streams = &mut session.streams;
+    streams.self_component_writes.extend(wrote);
+    // It has them there itself: nobody moved them.
+    for owner in bodies.iter().map(|&(_, owner)| owner).chain(characters) {
+        if let Some(now) = world.get::<Transform>(owner).map(|t| t.load()) {
+            streams.self_writes.insert(owner, now);
+        }
+    }
+    let before = lock(&session.shared.inbox).reframe.replace(change);
+    if before.is_some() {
+        tracing::error!(
+            "the frame changed twice between two ticks: physics knows the last one only"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

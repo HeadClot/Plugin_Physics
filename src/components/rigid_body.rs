@@ -377,6 +377,19 @@ fn apply(sim: &mut Sim, part: Part) {
     });
 }
 
+/// The bodies are seen from another frame.
+pub(crate) fn reframed(sim: &mut Sim) {
+    sim.with_state::<State, _>(|state, sim| {
+        for tracked in state.bodies.values_mut() {
+            let handle = sim.owner_body.get(&tracked.owner);
+            if let Some(body) = handle.and_then(|&h| sim.bodies.get(h)) {
+                tracked.velocity_token = (array(body.linvel()), array(body.angvel()));
+            }
+            tracked.from = None;
+        }
+    });
+}
+
 fn forget(state: &mut State, sim: &mut Sim, instance: Entity) {
     if let Some(tracked) = state.bodies.remove(&instance) {
         sim.remove_body(tracked.owner);

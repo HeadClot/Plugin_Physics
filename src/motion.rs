@@ -68,6 +68,23 @@ impl Motion {
         }
     }
 
+    /// It is seen from another frame, in which the scene has it at `next`
+    /// already. `now` takes what the scene had there, `then` what the
+    /// simulation has. It goes on in it, or `stands`.
+    pub fn reframed(&mut self, now: &Placement, then: &Placement, stands: bool) {
+        *self = if stands {
+            Self::new(self.next)
+        } else {
+            let at = then.then(&self.now);
+            Self {
+                next: self.next,
+                told: now.then(&self.told),
+                moves: true,
+                ..Self::new(at)
+            }
+        };
+    }
+
     pub fn now(&self) -> &Placement {
         &self.now
     }

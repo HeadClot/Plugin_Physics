@@ -24,7 +24,8 @@ use crate::behavior::{
 use crate::declare_events;
 use crate::ground::Ride;
 use crate::groups::DEFAULT_LAYER;
-use crate::math::{single, vector, At};
+use crate::math::{metres, single, vector, At};
+use crate::reframe::Reframe;
 use crate::sim::{ColliderInfo, Sim};
 use crate::space::{is_in, Group};
 
@@ -526,6 +527,34 @@ fn settle(sim: &mut Sim) {
             state.controllers.values().for_each(|t| dress(sim, t));
         });
     }
+}
+
+/// The controllers are seen from another frame, and are there already.
+pub(crate) fn reframed(sim: &mut Sim, change: &Reframe) {
+    let turn = change.rotation.as_quat();
+    sim.with_state::<State, _>(|state, sim| {
+        for t in state.controllers.values_mut() {
+            let Some(&handle) = sim.owner_body.get(&t.owner) else {
+                continue;
+            };
+            let Some(body) = sim.bodies.get(handle) else {
+                continue;
+            };
+            let at = sim.space.at(Group::of(body.user_data), body.next_position());
+            t.stance = (turn * t.stance).normalize();
+            t.stood = at.position;
+            t.stride = None;
+            // Over ground it drifts as it did: that takes it along.
+            t.drift = if sim.ground.is_over(sim, handle) {
+                turn * t.drift
+            } else {
+                single(change.velocity_of(change.back(at.position), metres(t.drift)))
+            };
+            if let Some(pilot) = &mut t.pilot {
+                pilot.offset = turn * pilot.offset;
+            }
+        }
+    });
 }
 
 fn apply(sim: &mut Sim, part: Part) {

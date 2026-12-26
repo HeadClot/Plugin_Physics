@@ -322,6 +322,30 @@ impl Ground {
         });
     }
 
+    /// All ground is seen from another frame: `now` takes what the scene had
+    /// there, `then` what the simulation has. Only that of `still` stands.
+    pub fn reframed(&mut self, sim: &mut Sim, now: &Placement, then: &Placement, still: Entity) {
+        for source in self.sources.values_mut().filter(|source| source.there) {
+            let stands = source.object() == Some(still);
+            source.motion.reframed(now, then, stands);
+        }
+        for (&(key, cell, group), anchor) in &self.anchors {
+            let motion = &self.sources[&key].motion;
+            if let Some(body) = sim.bodies.get_mut(anchor.body) {
+                body.set_body_type(kind(motion), false);
+                body.set_linvel(Vector::ZERO, false);
+                body.set_angvel(Vector::ZERO, false);
+                body.set_position(anchored(&sim.space, group, motion.now(), cell), false);
+                sim.colliders.touch_body(body);
+            }
+        }
+    }
+
+    /// Whether `handle` is close to ground or in the pull of what has some.
+    pub fn is_over(&self, sim: &Sim, handle: RigidBodyHandle) -> bool {
+        self.over(sim, &sim.gravity, handle).is_some()
+    }
+
     /// Sends ground that moves on its way for a run that ends `seconds` from
     /// now; `late` as [`Motion::aim`] has it.
     pub fn aim(&mut self, sim: &mut Sim, seconds: f32, late: Option<f32>) {

@@ -511,6 +511,11 @@ impl Sim {
         Vector::ZERO
     }
 
+    /// How far the simulation is behind the last submission, seconds.
+    pub fn behind_by(&self) -> f32 {
+        self.accumulator
+    }
+
     /// The colliders of the bodies that are awake move in a step.
     pub fn touch_awake(&mut self) {
         for handle in self.islands.active_bodies() {

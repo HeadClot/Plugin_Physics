@@ -911,6 +911,130 @@ mod tests {
         }
     }
 
+    /// Another world stands still from now on: all goes on as if nothing had
+    /// happened, seen from there, and no run waits.
+    #[test]
+    fn a_change_of_the_frame_changes_nothing_but_the_view() {
+        use crate::components::character_tests::Walker;
+        use crate::reframe::Reframe;
+        const APART: DVec3 = DVec3::new(0.0, 9000.0, 0.0);
+        const STEP: f64 = 1.0 / 60.0;
+        const EARLY: f64 = 0.007;
+        let orbit = DVec3::new(300.0, 0.0, -100.0);
+        // Faster, and the ground would slip away under what lies on it: seen
+        // from a frame that turns, what goes straight at 300 m/s is pushed
+        // aside, and nothing here pushes a body so.
+        for spin in [DVec3::ZERO, DVec3::Y * 0.002] {
+            // One that goes round the other, which stands still.
+            let goes = |time: f64| Placement {
+                position: FAR + APART + orbit * time,
+                rotation: glam::DQuat::from_scaled_axis(spin * time),
+            };
+            let stands = Placement {
+                position: FAR,
+                rotation: glam::DQuat::IDENTITY,
+            };
+            let ship_goes = DVec3::new(-50.0, 20.0, 80.0);
+            let play = |switch: Option<i32>| {
+                let mut sim = Sim::default();
+                show_all(&mut sim, &[stands, goes(0.0)]);
+                let up = DVec3::Y * (f64::from(RADIUS) + 0.25);
+                let dynamic = RigidBodyBuilder::dynamic;
+                let on = [FAR + up, goes(0.0).position + up]
+                    .map(|at| put(&mut sim, at, dynamic(), cube()));
+                let ship = dynamic().linvel(single(ship_goes));
+                let ship = put(&mut sim, FAR - APART, ship, cube());
+                let mut world = World::new();
+                let start = FAR + DVec3::Z * (f64::from(RADIUS) + 1.0);
+                let mut walker = Walker::new(&mut sim, &mut world, start);
+                // The steps are out of time with the frames.
+                show_all(&mut sim, &[stands, goes(EARLY)]);
+                sim.run(Vec::new(), EARLY as f32);
+                let mut change = None;
+                let mut way = Vec::new();
+                for frame in 1..=300 {
+                    let time = EARLY + f64::from(frame) * STEP;
+                    if switch == Some(frame) {
+                        let at = time - STEP;
+                        let rotation = glam::DQuat::from_rotation_z(0.5);
+                        let about = goes(at).position;
+                        let still = Entity::from_bits(2);
+                        let translation = about - rotation * about;
+                        let new = Reframe {
+                            rotation,
+                            translation,
+                            velocity: orbit,
+                            spin,
+                            about,
+                            still,
+                        };
+                        change = Some((at, new));
+                    }
+                    let seen = |place: Placement| match &change {
+                        Some((at, change)) => change.before(at - time).then(&place),
+                        None => place,
+                    };
+                    let worlds = [stands, goes(time)].map(seen);
+                    show_all(&mut sim, &worlds);
+                    if let Some((_, change)) = change.as_ref().filter(|_| switch == Some(frame)) {
+                        sim.reframe(change);
+                    }
+                    let speed = if frame < 100 { 0.0 } else { 3.0 };
+                    walker.go(&mut sim, -glam::Vec3::Z * speed);
+                    let rides = |body, world: Placement| {
+                        let is = sim.at(&sim.bodies[body]);
+                        let ride = sim.ground.ride(&sim, body, is);
+                        ride.map_or_else(|| world.to_local(is.position), |ride| ride.at.position)
+                    };
+                    let walks = walker.ride.map(|ride| ride.at.position);
+                    way.push([
+                        rides(on[0], worlds[0]),
+                        rides(on[1], worlds[1]),
+                        walks.unwrap_or_else(|| worlds[0].to_local(walker.at)),
+                        // Where the frame would have it if it had not changed.
+                        seen(Placement::IDENTITY).to_local(at(&sim, ship)),
+                    ]);
+                }
+                assert!(walker.grounded);
+                (sim.steps(), way)
+            };
+            let (steps, was) = play(None);
+            let (steps_after, is) = play(Some(150));
+            assert_eq!(steps, steps_after, "a run waited");
+            let height = was[299][1].length() - f64::from(RADIUS);
+            assert!(height < 0.5, "it lies on what moves: {height}");
+            let worst = (0..4).map(|what| {
+                let apart = was
+                    .iter()
+                    .zip(&is)
+                    .map(|(was, is)| was[what].distance(is[what]));
+                apart.fold(0.0, f64::max)
+            });
+            println!(
+                "spin {spin}: apart at most {:.4?} m",
+                worst.collect::<Vec<_>>()
+            );
+            for (frame, (was, is)) in was.iter().zip(&is).enumerate() {
+                for (what, (was, is)) in was.iter().zip(is).enumerate() {
+                    // It is not taken round by a frame that turns, nor is it
+                    // shown at the time of the frame.
+                    let off = if what < 3 {
+                        0.1
+                    } else if spin == DVec3::ZERO {
+                        6.0
+                    } else {
+                        continue;
+                    };
+                    let apart = was.distance(*is);
+                    assert!(
+                        apart < off,
+                        "spin {spin}, frame {frame}, {what}: {apart} m, {was} {is}"
+                    );
+                }
+            }
+        }
+    }
+
     /// A world put elsewhere takes along what is on it.
     #[test]
     fn a_planet_that_jumps_takes_along_what_is_on_it() {

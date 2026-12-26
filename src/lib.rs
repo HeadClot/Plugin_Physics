@@ -49,6 +49,7 @@ mod project_files;
 mod pushes;
 mod queries;
 pub mod registrations;
+mod reframe;
 mod runtime;
 mod settings;
 mod sim;
@@ -77,7 +78,8 @@ pub use file_types::{
 /// Asking and pushing the simulated scene, for the game's own Rust code
 /// (`crate::plugins::physics`). Another plugin uses `physics_api`.
 pub use physics_api::world as physics;
-pub use runtime::{simulated_counts, simulation_running, wait_idle};
+pub use reframe::Reframe;
+pub use runtime::{reframe, simulated_counts, simulation_running, wait_idle};
 
 #[cfg(test)]
 mod golden_metadata;
