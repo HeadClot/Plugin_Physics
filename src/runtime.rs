@@ -51,6 +51,7 @@
 use editor_task_queue::{ServiceDescription, ServiceHandle, TaskContext, ThreadRole};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -125,6 +126,8 @@ struct Inbox {
     shutdown: bool,
     /// The frame changed since the last submission.
     reframe: Option<Reframe>,
+    /// Who wants to know what is on ground (`Ground::riders`).
+    riders: Option<Sender<Vec<(Entity, Riding)>>>,
 }
 
 #[derive(Default)]
@@ -315,6 +318,7 @@ fn simulation_thread(shared: Arc<Shared>, ctx: &TaskContext, mut config: (SimCon
             while inbox.parts.is_empty()
                 && inbox.pushes.is_empty()
                 && inbox.dt == 0.0
+                && inbox.riders.is_none()
                 && !inbox.shutdown
             {
                 inbox = shared
@@ -324,6 +328,12 @@ fn simulation_thread(shared: Arc<Shared>, ctx: &TaskContext, mut config: (SimCon
             }
             if inbox.shutdown {
                 return;
+            }
+            if let Some(asks) = inbox.riders.take() {
+                drop(inbox);
+                // It may have stopped waiting.
+                let _ = asks.send(sim.ground.riders(&sim));
+                continue;
             }
             // Submissions are counted under the inbox lock, so this covers
             // exactly what is taken here.
@@ -959,6 +969,13 @@ pub fn reframe(world: &mut World, state: &mut ComponentRuntimeState, change: Ref
     }
     // Where things were in the old frame.
     lock(&session.shared.outbox).batches.clear();
+    // What lay on ground that stood still goes with it from the first frame.
+    let (asks, told) = channel();
+    lock(&session.shared.inbox).riders = Some(asks);
+    session.shared.wake.notify_one();
+    if let Ok(riders) = told.recv_timeout(Duration::from_secs(1)) {
+        session.streams.rides = riders.into_iter().collect();
+    }
     let streams = &mut session.streams;
     streams.self_component_writes.extend(wrote);
     // It has them there itself: nobody moved them.

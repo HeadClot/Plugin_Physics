@@ -35,6 +35,7 @@ use pulsar_solids::{
 use rapier3d::prelude::*;
 
 use crate::assets::material::SurfaceType;
+use crate::behavior::Riding;
 use crate::groups::DEFAULT_LAYER;
 use crate::math::{metres, single, At};
 use crate::motion::{Aim, Motion};
@@ -339,6 +340,25 @@ impl Ground {
                 sim.colliders.touch_body(body);
             }
         }
+    }
+
+    /// Every object's body and character that is on ground or in the pull of
+    /// what has some, whether that moves or not, and where on it.
+    pub fn riders(&self, sim: &Sim) -> Vec<(Entity, Riding)> {
+        let riding = |(&owner, &handle): (&Entity, &RigidBodyHandle)| {
+            let body = sim
+                .bodies
+                .get(handle)
+                .filter(|_| needs_ground(sim, handle))?;
+            let source = self.sources.get(&self.over(sim, &sim.gravity, handle)?)?;
+            let ride = Ride {
+                ground: source.object()?,
+                at: source.motion.now().sees(&sim.at(body).into()),
+            };
+            let turns = body.is_dynamic();
+            Some((owner, Riding { ride, turns }))
+        };
+        sim.owner_body.iter().filter_map(riding).collect()
     }
 
     /// Whether `handle` is close to ground or in the pull of what has some.
