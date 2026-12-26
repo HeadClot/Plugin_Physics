@@ -410,6 +410,13 @@ rubs along what lies on it. Results for what is on moving ground say where on it
 behind the scene, and the two must not part on screen. Ground put too far away to
 go there takes what is on it with it.
 
+**Another frame.** A game that has several planets can keep the one its players
+are on still, and move the others. `runtime::reframe` tells physics that the
+scene is measured in another frame from now on (`reframe.rs`): everything goes
+over by one transform, at the time the simulation is at, so nothing jumps, no
+ground loads and what lies on ground stays on it. Physics does not add the
+forces that a frame that turns has.
+
 **Bodies of other plugins.** What moves but is no object (the rocks of an
 asteroid field, what broke off a terrain) comes through `pulsar_solids::loose` (`loose.rs`). A body enters
 the simulation when something that moves comes near it, with a voxel collider
